@@ -810,12 +810,152 @@
       ctx.restore();
     }
 
-    _drawShadowTrail(_ctx, _engine) {
-      // Implemented in Phase 19
+    _drawShadowTrail(ctx, engine) {
+      const shadow = engine.shadow;
+      if (engine.mode === 'title') return;
+      const pts = shadow.getUpcomingPathPoints(3);
+      if (pts.length < 2) return;
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Soft outer violet wake ribbon showing exact 3s retrace path
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.strokeStyle = 'rgba(162, 108, 255, 0.16)';
+      ctx.lineWidth = 10;
+      ctx.stroke();
+
+      // Animated dashed directional line
+      ctx.strokeStyle = shadow.active ? 'rgba(182, 128, 255, 0.56)' : 'rgba(182, 128, 255, 0.28)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([7, 9]);
+      ctx.lineDashOffset = this.time * 42;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Mark points along the path where a winch cable snapped
+      for (const p of pts) {
+        if (!p.snapped) continue;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(Math.PI * 0.25);
+        ctx.fillStyle = 'rgba(255, 82, 82, 0.72)';
+        ctx.fillRect(-4.5, -4.5, 9, 9);
+        ctx.strokeStyle = '#ffd2c8';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(-4.5, -4.5, 9, 9);
+        ctx.restore();
+      }
+
+      ctx.restore();
     }
 
-    _drawShadowHazard(_ctx, _engine) {
-      // Implemented in Phase 19
+    _drawShadowHazard(ctx, engine) {
+      const s = engine.shadow;
+      if (engine.mode === 'title') return;
+
+      ctx.save();
+      ctx.translate(s.x, s.y);
+
+      const pulse = 0.5 + 0.5 * Math.sin(s.pulse);
+
+      // Awakening countdown ring before 3.0s grace expires
+      if (!s.active) {
+        const rem = s.getRemainingDelay();
+        const frac = 1 - rem / C.SHADOW_DELAY_SEC;
+        ctx.strokeStyle = 'rgba(162, 108, 255, 0.5)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        ctx.arc(0, 0, s.radius + 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = '#c59bff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, s.radius + 11, -Math.PI * 0.5, -Math.PI * 0.5 + frac * Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = '#e1cbff';
+        ctx.font = 'bold 11px "Cascadia Code", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(rem.toFixed(1), 0, 0);
+        ctx.restore();
+        return;
+      }
+
+      const stunned = s.stunTimer > 0.05;
+
+      // Ominous pulsing aura
+      const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, s.radius + 22 + pulse * 6);
+      grad.addColorStop(
+        0,
+        stunned
+          ? 'rgba(110, 200, 255, 0.42)'
+          : s.crossingSnap
+          ? 'rgba(255, 82, 102, 0.52)'
+          : 'rgba(162, 108, 255, 0.42)'
+      );
+      grad.addColorStop(1, 'rgba(18, 8, 28, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, s.radius + 22 + pulse * 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Trailing smoky cloak silhouette
+      ctx.save();
+      ctx.globalAlpha = stunned ? 0.55 : 0.92;
+      ctx.fillStyle = stunned ? '#1e324a' : '#12081c';
+      ctx.beginPath();
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const wobble = Math.sin(this.time * 9 + i * 2.1) * 3.5;
+        const r = s.radius + wobble;
+        const x = Math.cos(a) * r;
+        const y = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = stunned ? '#8cd6ff' : s.crossingSnap ? '#ff6275' : '#a26cff';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Glowing crimson echo eyes facing travel direction
+      const eyeBaseX = Math.cos(s.angle) * 5;
+      const eyeBaseY = Math.sin(s.angle) * 5;
+      const sideX = -Math.sin(s.angle) * 5.2;
+      const sideY = Math.cos(s.angle) * 5.2;
+      ctx.fillStyle = stunned ? '#9ae3ff' : '#ff3864';
+      ctx.beginPath();
+      ctx.arc(eyeBaseX + sideX, eyeBaseY + sideY, 3.0, 0, Math.PI * 2);
+      ctx.arc(eyeBaseX - sideX, eyeBaseY - sideY, 3.0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Snap-echo indicator badge when shadow crosses a snapped tether point
+      if (s.crossingSnap) {
+        ctx.font = 'bold 9px "Cascadia Code", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ff9aa8';
+        ctx.fillText('SNAP ECHO', 0, -s.radius - 12);
+      } else if (stunned) {
+        ctx.font = 'bold 9px "Cascadia Code", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#9ae3ff';
+        ctx.fillText('STUNNED', 0, -s.radius - 12);
+      }
+
+      ctx.restore();
+      ctx.restore();
     }
 
     _drawFloatingTexts(ctx, list) {
