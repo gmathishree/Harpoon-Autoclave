@@ -422,12 +422,138 @@
       }
     }
 
-    _applyVentImpulse(_valve) {
-      // Extended in Phase 15
+    _applyVentImpulse(valve) {
+      const dir = valve.ventDir || { x: 0, y: -1 };
+      const originX = valve.x + dir.x * (valve.radius + 4);
+      const originY = valve.y + dir.y * (valve.radius + 4);
+      this.particles.spawnSteamJet(originX, originY, dir.x, dir.y, 12, '#d8f3ff');
+      this.audio.playSteamVent();
+
+      // Push player slightly if standing right inside the vent cone
+      const px = this.player.x - valve.x;
+      const py = this.player.y - valve.y;
+      const pDist = Math.hypot(px, py);
+      if (pDist < 135 && pDist > 1) {
+        const dot = (px * dir.x + py * dir.y) / pDist;
+        if (dot > 0.35) {
+          this.player.vx += dir.x * 160;
+          this.player.vy += dir.y * 160;
+        }
+      }
+
+      // Tactical reward: venting steam right into the Shadow Hazard briefly disrupts it!
+      if (this.shadow.active) {
+        const sx = this.shadow.x - valve.x;
+        const sy = this.shadow.y - valve.y;
+        const sDist = Math.hypot(sx, sy);
+        if (sDist < 190 && sDist > 1) {
+          const dot = (sx * dir.x + sy * dir.y) / sDist;
+          if (dot > 0.25 && this.shadow.stun(C.SHADOW_STUN_TIME)) {
+            this.stats.shadowStuns += 1;
+            this.audio.playShadowStun();
+            this.particles.spawnRing(this.shadow.x, this.shadow.y, 44, '#6ec8ff', 0.35, 3);
+            this.spawnText(this.shadow.x, this.shadow.y - 26, 'SHADOW STUNNED!', '#8cd6ff', 1.1);
+          }
+        }
+      }
     }
 
-    _updateValvesAndAutoclaves(_dt, _input) {
-      // Extended in Phase 15
+    _updateValvesAndAutoclaves(dt, input) {
+      // Player physical solidity around autoclave casings
+      this._resolveAutoclaveBodyCollisions(this.player, this.player.radius);
+
+      const nearestValve = this.getNearestInteractableValve(C.INTERACT_RADIUS);
+
+      // E key cycles nearest valve wheel
+      if (input.wasPressed('KeyE') && nearestValve) {
+        this.audio.unlock();
+        const mode = nearestValve.cycle();
+        this.stats.valvesCycled += 1;
+        this.guide.hasCycledValve = true;
+        this.audio.playValveCycle(mode);
+        const col = nearestValve.kind === 'manifold' ? '#e7b863' : C.VALVE_COLORS[mode] || '#e7b863';
+        this.particles.spawnRing(nearestValve.x, nearestValve.y, 46, col, 0.36, 3);
+        this.spawnText(nearestValve.x, nearestValve.y - 34, `${nearestValve.label}: ${mode}`, col, 1.15);
+        this.player.actionPulse = 0.22;
+        if (mode === 'VENT') {
+          this._applyVentImpulse(nearestValve);
+        }
+      }
+
+      // Update valve wheels & continuous vent jets
+      for (const valve of this.valves) {
+        const hover =
+          valve === nearestValve ||
+          U.dist(input.mouseX, input.mouseY, valve.x, valve.y) <= valve.radius + 14;
+        const vEvents = valve.update(dt, hover);
+        if (vEvents.emitVent) {
+          const dir = valve.ventDir || { x: 0, y: -1 };
+          this.particles.spawnSteamJet(
+            valve.x + dir.x * (valve.radius + 2),
+            valve.y + dir.y * (valve.radius + 2),
+            dir.x,
+            dir.y,
+            2,
+            '#cdeeff'
+          );
+          if (this.shadow.active) {
+            const sDist = U.dist(this.shadow.x, this.shadow.y, valve.x, valve.y);
+            if (sDist < 120 && this.shadow.stun(0.75)) {
+              this.stats.shadowStuns += 1;
+              this.audio.playShadowStun();
+              this.spawnText(this.shadow.x, this.shadow.y - 24, 'DISRUPTED', '#8cd6ff', 0.9);
+            }
+          }
+        }
+      }
+
+      // Update autoclaves pressure & blowouts
+      for (const auto of this.autoclaves) {
+        const aEvents = auto.update(dt, this.valves);
+        if (aEvents.emitSteam) {
+          const hot = auto.isOverpressure();
+          this.particles.spawnSteamPuff(
+            auto.x,
+            auto.y - auto.radius * 0.72,
+            (Math.random() - 0.5) * 18,
+            hot ? -78 : -38,
+            hot ? 2 : 1,
+            hot
+          );
+        }
+
+        if (aEvents.spiked) {
+          this.addShake(4);
+          this.particles.spawnRing(auto.x, auto.y, auto.radius + 32, C.COLORS.amberWarn, 0.45, 3);
+          this.spawnText(auto.x, auto.y - auto.radius - 18, 'PRESSURE SURGE!', C.COLORS.amberWarn, 1.3);
+        }
+
+        if (aEvents.blowout) {
+          this.stats.blowouts += 1;
+          this.audio.playBlowout();
+          this.particles.spawnBlowoutBurst(auto.x, auto.y);
+          this.addShake(14);
+          this.hitstopTimer = 0.08;
+          this.spawnText(auto.x, auto.y - auto.radius - 22, 'BLOWOUT!', C.COLORS.crimson, 1.6);
+
+          // Eject any docked tray slightly outward
+          if (auto.dockedTrayId) {
+            const docked = this.trays.find((t) => t.id === auto.dockedTrayId);
+            if (docked && docked.state === 'docked') {
+              const ang = Math.random() * Math.PI * 2;
+              docked.undock(Math.cos(ang) * 140, Math.sin(ang) * 140);
+            }
+            auto.dockedTrayId = null;
+          }
+
+          // Damage suit integrity on blowout
+          this.player.damage(1);
+          if (this.player.integrity <= 0) {
+            this.triggerDefeat('AUTOCLAVE BLOWOUT');
+            return;
+          }
+        }
+      }
     }
 
     _updateShadowHazard(_dt) {
