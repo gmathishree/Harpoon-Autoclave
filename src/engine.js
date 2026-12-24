@@ -586,6 +586,8 @@
           this.player.vy += (n.len > 0 ? n.y : 0) * 260;
 
           this.spawnText(this.player.x, this.player.y - 30, 'SHADOW STRIKE!', C.COLORS.shadowEye, 1.3);
+          // Give the player a clean breather after a strike so they cannot be chain-hit on the spot
+          this.shadow.stun(0.85);
 
           if (this.player.integrity <= 0) {
             this.triggerDefeat('SHADOW CAUGHT YOU');
