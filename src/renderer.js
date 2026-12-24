@@ -574,6 +574,21 @@
         ctx.font = 'bold 9.5px "Segoe UI", system-ui, sans-serif';
         ctx.fillText(v.label, 0, -v.radius - 9);
 
+        // Diegetic [E] interaction prompt when player is standing within valve reach
+        const nearPlayer = U.dist(engine.player.x, engine.player.y, v.x, v.y) <= C.INTERACT_RADIUS;
+        if (nearPlayer && engine.mode === 'playing') {
+          const bob = Math.sin(this.time * 6.5) * 2;
+          ctx.fillStyle = 'rgba(11, 21, 30, 0.94)';
+          U.roundRectPath(ctx, -13, -v.radius - 38 + bob, 26, 20, 5);
+          ctx.fill();
+          ctx.strokeStyle = '#ffe29c';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = '#ffe29c';
+          ctx.font = 'bold 11px "Cascadia Code", Consolas, monospace';
+          ctx.fillText('E', 0, -v.radius - 27.5 + bob);
+        }
+
         ctx.restore();
       }
     }
@@ -979,26 +994,107 @@
       const rx = input.mouseX;
       const ry = input.mouseY;
       const canFire = engine.winch.snapCooldown <= 0;
-      const col = canFire ? 'rgba(255, 224, 150, 0.85)' : 'rgba(255, 92, 92, 0.72)';
+
+      // Detect if aim reticle is hovering a valid harpoon target (tray / valve / anchor)
+      let hoverLabel = '';
+      if (canFire && !engine.winch.isActive()) {
+        for (const t of engine.trays) {
+          if (t.state === 'loose' && U.dist(rx, ry, t.x, t.y) <= t.radius + 18) {
+            hoverLabel = `HARPOON ${t.label}`;
+            break;
+          }
+        }
+        if (!hoverLabel) {
+          for (const v of engine.valves) {
+            if (U.dist(rx, ry, v.x, v.y) <= v.radius + 14) {
+              hoverLabel = `CYCLE ${v.label}`;
+              break;
+            }
+          }
+        }
+        if (!hoverLabel) {
+          for (const a of engine.anchors) {
+            if (U.dist(rx, ry, a.x, a.y) <= a.radius + 14) {
+              hoverLabel = 'WINCH ZIP';
+              break;
+            }
+          }
+        }
+      }
+
+      // Draw gentle dashed guide line from tethered tray toward nearest open autoclave bay
+      if (engine.winch.state === 'latched' && engine.winch.targetType === 'tray') {
+        const tray = engine.trays.find((t) => t.id === engine.winch.targetId);
+        if (tray && tray.state === 'loose') {
+          let openAuto = null;
+          let bestD = Infinity;
+          for (const a of engine.autoclaves) {
+            if (a.dockedTrayId) continue;
+            const d = U.dist(tray.x, tray.y, a.x, a.y);
+            if (d < bestD) {
+              bestD = d;
+              openAuto = a;
+            }
+          }
+          if (openAuto && bestD > openAuto.radius + 26) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(61, 224, 182, 0.52)';
+            ctx.lineWidth = 2.2;
+            ctx.setLineDash([8, 9]);
+            ctx.lineDashOffset = -this.time * 48;
+            ctx.beginPath();
+            ctx.moveTo(tray.x, tray.y);
+            ctx.lineTo(openAuto.x, openAuto.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Pulsing open-bay ring
+            ctx.strokeStyle = `rgba(61, 224, 182, ${0.42 + 0.3 * Math.sin(this.time * 6)})`;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(openAuto.x, openAuto.y, openAuto.radius + 22, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+
+      const locked = Boolean(hoverLabel);
+      const col = !canFire
+        ? 'rgba(255, 92, 92, 0.72)'
+        : locked
+        ? 'rgba(61, 224, 182, 0.95)'
+        : 'rgba(255, 224, 150, 0.85)';
 
       ctx.save();
       ctx.translate(rx, ry);
       ctx.strokeStyle = col;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = locked ? 2.4 : 1.8;
       ctx.beginPath();
-      ctx.arc(0, 0, 11, 0, Math.PI * 2);
+      ctx.arc(0, 0, locked ? 14 : 11, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.moveTo(-16, 0);
+      ctx.moveTo(-18, 0);
       ctx.lineTo(-7, 0);
       ctx.moveTo(7, 0);
-      ctx.lineTo(16, 0);
-      ctx.moveTo(0, -16);
+      ctx.lineTo(18, 0);
+      ctx.moveTo(0, -18);
       ctx.lineTo(0, -7);
       ctx.moveTo(0, 7);
-      ctx.lineTo(0, 16);
+      ctx.lineTo(0, 18);
       ctx.stroke();
+
+      if (hoverLabel) {
+        ctx.font = 'bold 10px "Cascadia Code", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.strokeStyle = 'rgba(8, 16, 24, 0.9)';
+        ctx.lineWidth = 3;
+        ctx.strokeText(hoverLabel, 0, -20);
+        ctx.fillStyle = '#8ef5e2';
+        ctx.fillText(hoverLabel, 0, -20);
+      }
       ctx.restore();
     }
 
