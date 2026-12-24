@@ -1,0 +1,76 @@
+:root {
+  --bg-deep: #0b1620;
+  --brass-bright: #e7b863;
+  --brass-mid: #b88435;
+  --brass-dark: #5c3f18;
+  --slate-panel: rgba(14, 27, 38, 0.92);
+  --slate-border: rgba(231, 184, 99, 0.45);
+  --teal-safe: #3de0b6;
+  --amber-warn: #ffbe4d;
+  --crimson-danger: #ff5252;
+  --shadow-violet: #a26cff;
+  --text-main: #f4efe3;
+  --text-dim: #b4c2cb;
+  --font-display: "Georgia", "Palatino Linotype", serif;
+  --font-ui: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "Consolas", monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 20%, #1a3042 0%, #09121b 100%);
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#app-shell {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+#viewport-frame {
+  position: relative;
+  width: min(100%, calc((100vh - 24px) * 16 / 9));
+  aspect-ratio: 16 / 9;
+  max-width: 1280px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid var(--brass-mid);
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(255, 224, 150, 0.16) inset,
+    0 0 40px rgba(231, 184, 99, 0.1);
+  background: #132534;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.ui-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ui-layer.interactive {
+  pointer-events: auto;
+}
