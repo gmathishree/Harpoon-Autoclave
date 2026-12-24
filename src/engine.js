@@ -253,8 +253,177 @@
       this._constrainToDecks(this.player, this.player.radius);
     }
 
-    _updateWinchAndTrays(_dt, _input) {
-      // Extended in Phase 14
+    _updateWinchAndTrays(dt, input) {
+      const firePressed = input.mouseJustPressed || input.wasPressed('Space');
+      const releasePressed = input.rightJustPressed;
+
+      if (firePressed) {
+        this.audio.unlock();
+        if (this.winch.state === 'latched') {
+          this.winch.release();
+        } else {
+          // If clicking very close to a valve within generous range, allow harpoon to hit it too
+          const tx = input.hasMovedMouse
+            ? input.mouseX
+            : this.player.x + Math.cos(this.player.facing) * 180;
+          const ty = input.hasMovedMouse
+            ? input.mouseY
+            : this.player.y + Math.sin(this.player.facing) * 180;
+          if (this.winch.fire(this.player.x, this.player.y, tx, ty)) {
+            this.audio.playHarpoonFire();
+            this.player.actionPulse = 0.2;
+          }
+        }
+      } else if (releasePressed && this.winch.isActive()) {
+        this.winch.release();
+      }
+
+      const winchEvents = this.winch.update(dt, this.player, {
+        trays: this.trays,
+        valves: this.valves,
+        anchors: this.anchors,
+        obstacles: this.level.obstacles,
+        shears: this.level.shears || [],
+        reelHeld: input.isReelHeld(),
+      });
+
+      if (winchEvents.latched) {
+        this.audio.playHarpoonLatch();
+        this.particles.spawnSparks(winchEvents.latched.x, winchEvents.latched.y, 10, '#ffe09b', 60, 180);
+        if (winchEvents.latched.type === 'tray') {
+          this.guide.hasHarpoonedTray = true;
+        }
+      }
+
+      if (winchEvents.cycledValve) {
+        const { valve, mode } = winchEvents.cycledValve;
+        this.stats.valvesCycled += 1;
+        this.guide.hasCycledValve = true;
+        this.audio.playValveCycle(mode);
+        this.particles.spawnRing(valve.x, valve.y, 44, C.VALVE_COLORS[mode] || '#e7b863', 0.35, 3);
+        this.spawnText(valve.x, valve.y - 34, `${valve.label}: ${mode}`, C.VALVE_COLORS[mode] || '#f4efe3', 1.1);
+        if (mode === 'VENT') {
+          this._applyVentImpulse(valve);
+        }
+      }
+
+      if (winchEvents.creak > 0) {
+        this.audio.playCableCreak(winchEvents.creak);
+      }
+
+      if (winchEvents.snapped) {
+        const s = winchEvents.snapped;
+        this.stats.cablesSnapped += 1;
+        this.audio.playCableSnap();
+        this.particles.spawnCableShreds(s.x, s.y, s.angle);
+        this.addShake(9);
+        this.hitstopTimer = 0.04;
+        this.shadow.markSnapPoint();
+        this.spawnText(s.x, s.y - 20, 'CABLE SNAPPED!', C.COLORS.crimson, 1.35);
+      }
+
+      // Update sealed trays physics, player nudge, dock-into-autoclave, and sterilization progress
+      for (const tray of this.trays) {
+        tray.updatePhysics(dt);
+
+        if (tray.state === 'loose') {
+          if (this.level.windPushX) {
+            tray.vx += this.level.windPushX * 0.6 * dt;
+          }
+
+          // Gentle physical nudge when player walks into a loose tray
+          const dx = tray.x - this.player.x;
+          const dy = tray.y - this.player.y;
+          const minDist = tray.radius + this.player.radius;
+          const d = Math.hypot(dx, dy);
+          if (d < minDist && d > 1e-4) {
+            const nx = dx / d;
+            const ny = dy / d;
+            const overlap = minDist - d;
+            tray.x += nx * overlap * 0.72;
+            tray.y += ny * overlap * 0.72;
+            tray.vx += nx * 42;
+            tray.vy += ny * 42;
+          }
+
+          this._resolveObstacles(tray, tray.radius);
+          this._constrainToDecks(tray, tray.radius);
+
+          // Check docking into an open autoclave chamber
+          for (const auto of this.autoclaves) {
+            if (auto.dockedTrayId) continue;
+            const distToChamber = U.dist(tray.x, tray.y, auto.x, auto.y);
+            if (distToChamber <= auto.radius + C.TRAY_DOCK_SNAP_RADIUS) {
+              tray.dockInto(auto);
+              auto.dockedTrayId = tray.id;
+              this.guide.hasDockedTray = true;
+              if (this.winch.isLatchedTo('tray', tray.id)) {
+                this.winch.release();
+              }
+              this.audio.playTrayDock();
+              this.particles.spawnRing(auto.x, auto.y, auto.radius + 26, '#e7b863', 0.4, 3);
+              this.spawnText(auto.x, auto.y - auto.radius - 14, `${tray.label} DOCKED`, '#ffe29c', 1.15);
+              break;
+            }
+          }
+        } else if (tray.state === 'docked') {
+          const auto = this.autoclaves.find((a) => a.id === tray.dockedAutoclaveId);
+          if (auto) {
+            tray.x = auto.x;
+            tray.y = auto.y;
+            if (auto.isInSafeBand()) {
+              tray.sterilizeProgress = Math.min(1, tray.sterilizeProgress + auto.sterilizeRate * dt);
+              this.audio.playSterilizeTick(tray.sterilizeProgress);
+              if (Math.random() < dt * 7.5) {
+                this.particles.spawnSteamPuff(auto.x, auto.y - 12, 0, -44, 1, false);
+              }
+              if (tray.sterilizeProgress >= 1) {
+                tray.markSterilized();
+                auto.dockedTrayId = null;
+                this.stats.sterilized += 1;
+                this.guide.hasSterilizedOne = true;
+                this.audio.playTraySterilized();
+                this.particles.spawnSterilizeSparkles(auto.x, auto.y, 22);
+                this.addShake(5);
+                this.spawnText(auto.x, auto.y - auto.radius - 20, `${tray.label} STERILIZED!`, C.COLORS.tealSafe, 1.5);
+                if (this.stats.sterilized >= this.stats.totalTrays) {
+                  this.triggerVictory();
+                  return;
+                }
+              }
+            } else if (auto.coolDecayRate > 0 && tray.sterilizeProgress > 0) {
+              tray.sterilizeProgress = Math.max(0, tray.sterilizeProgress - auto.coolDecayRate * dt);
+            }
+          }
+        }
+      }
+
+      // Separate pairs of loose trays so they never overlap
+      for (let i = 0; i < this.trays.length; i++) {
+        const a = this.trays[i];
+        if (a.state !== 'loose') continue;
+        for (let j = i + 1; j < this.trays.length; j++) {
+          const b = this.trays[j];
+          if (b.state !== 'loose') continue;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const minD = a.radius + b.radius + 2;
+          const d = Math.hypot(dx, dy);
+          if (d < minD && d > 1e-4) {
+            const push = (minD - d) * 0.5;
+            const nx = dx / d;
+            const ny = dy / d;
+            a.x -= nx * push;
+            a.y -= ny * push;
+            b.x += nx * push;
+            b.y += ny * push;
+          }
+        }
+      }
+    }
+
+    _applyVentImpulse(_valve) {
+      // Extended in Phase 15
     }
 
     _updateValvesAndAutoclaves(_dt, _input) {
