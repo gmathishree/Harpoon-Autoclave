@@ -556,8 +556,42 @@
       }
     }
 
-    _updateShadowHazard(_dt) {
-      // Extended in Phase 16
+    _updateShadowHazard(dt) {
+      const sEvents = this.shadow.update(dt, this.player);
+
+      if (sEvents.activated) {
+        this.guide.shadowSeen = true;
+        this.particles.spawnRing(this.shadow.x, this.shadow.y, 72, C.COLORS.shadowGlow, 0.6, 3.5);
+        this.spawnText(this.shadow.x, this.shadow.y - 30, 'ECHO SHADOW ACTIVE', '#c59bff', 1.45);
+      }
+
+      if (sEvents.emitWisp) {
+        this.particles.spawnShadowWisp(this.shadow.x, this.shadow.y);
+      }
+
+      if (this.shadow.checkPlayerCollision(this.player)) {
+        const hit = this.player.damage(1);
+        if (hit) {
+          this.stats.shadowHits += 1;
+          this.audio.playShadowHit();
+          this.addShake(13);
+          this.hitstopTimer = 0.07;
+          this.particles.spawnRing(this.player.x, this.player.y, 64, C.COLORS.shadowEye, 0.45, 4);
+          this.particles.spawnSparks(this.player.x, this.player.y, 16, C.COLORS.shadowGlow, 90, 240);
+
+          const dx = this.player.x - this.shadow.x;
+          const dy = this.player.y - this.shadow.y;
+          const n = U.normalize(dx, dy);
+          this.player.vx += (n.len > 0 ? n.x : 1) * 260;
+          this.player.vy += (n.len > 0 ? n.y : 0) * 260;
+
+          this.spawnText(this.player.x, this.player.y - 30, 'SHADOW STRIKE!', C.COLORS.shadowEye, 1.3);
+
+          if (this.player.integrity <= 0) {
+            this.triggerDefeat('SHADOW CAUGHT YOU');
+          }
+        }
+      }
     }
 
     getNearestInteractableValve(maxRadius = C.INTERACT_RADIUS) {
