@@ -355,24 +355,459 @@
       }
     }
 
-    _drawAutoclaves(_ctx, _engine) {
-      // Implemented in Phase 18
+    _drawAutoclaves(ctx, engine) {
+      for (const a of engine.autoclaves) {
+        const inSafe = a.isInSafeBand();
+        const over = a.isOverpressure();
+        const pulse = 0.5 + 0.5 * Math.sin(a.pulsePhase);
+
+        ctx.save();
+        ctx.translate(a.x, a.y);
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(6, 12, 18, 0.52)';
+        ctx.beginPath();
+        ctx.arc(4, 9, a.radius + 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ambient status glow
+        const glowColor = over
+          ? `rgba(255, 82, 82, ${0.32 + pulse * 0.25})`
+          : inSafe
+          ? `rgba(61, 224, 182, ${0.24 + pulse * 0.16})`
+          : 'rgba(231, 184, 99, 0.12)';
+        ctx.fillStyle = glowColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, a.radius + 18 + pulse * 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Outer riveted brass chamber hull
+        const hull = ctx.createRadialGradient(-12, -14, 8, 0, 0, a.radius);
+        hull.addColorStop(0, '#5a6d7b');
+        hull.addColorStop(0.7, '#2a3c4a');
+        hull.addColorStop(1, '#18242e');
+        ctx.fillStyle = hull;
+        ctx.beginPath();
+        ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = over ? '#ff5252' : inSafe ? '#3de0b6' : '#c69342';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, a.radius - 2, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Inner chamber recess (dark glass bay)
+        ctx.fillStyle = '#0e1821';
+        ctx.beginPath();
+        ctx.arc(0, 0, a.radius - 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Radial Pressure Gauge Arc (from 135° to 405°)
+        const startA = Math.PI * 0.75;
+        const sweepA = Math.PI * 1.5;
+        const rArc = a.radius + 10;
+
+        // Track background
+        ctx.strokeStyle = 'rgba(12, 20, 28, 0.85)';
+        ctx.lineWidth = 7;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 0, rArc, startA, startA + sweepA);
+        ctx.stroke();
+
+        // Safe green pressure band highlight
+        const minFrac = a.safeMin / C.PRESSURE_MAX;
+        const maxFrac = a.safeMax / C.PRESSURE_MAX;
+        ctx.strokeStyle = 'rgba(61, 224, 182, 0.88)';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, 0, rArc, startA + sweepA * minFrac, startA + sweepA * maxFrac);
+        ctx.stroke();
+
+        // Overpressure red band
+        ctx.strokeStyle = 'rgba(255, 82, 82, 0.82)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, rArc, startA + sweepA * maxFrac, startA + sweepA);
+        ctx.stroke();
+
+        // Live pressure needle pip
+        const pFrac = U.clamp(a.displayPressure / C.PRESSURE_MAX, 0, 1);
+        const needleA = startA + sweepA * pFrac;
+        const nx = Math.cos(needleA) * rArc;
+        const ny = Math.sin(needleA) * rArc;
+        ctx.fillStyle = over ? '#ff6464' : inSafe ? '#e6fff6' : '#ffe29c';
+        ctx.strokeStyle = '#0c151d';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(nx, ny, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Blowout progress ring when overpressurized
+        if (a.overpressureTimer > 0.05) {
+          const bFrac = U.clamp(a.overpressureTimer / C.OVERPRESSURE_BLOWOUT_TIME, 0, 1);
+          ctx.strokeStyle = '#ff3838';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(0, 0, a.radius + 18, -Math.PI * 0.5, -Math.PI * 0.5 + bFrac * Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Empty bay hint
+        if (!a.dockedTrayId) {
+          ctx.strokeStyle = 'rgba(231, 184, 99, 0.35)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(0, 0, 19, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Blowout flash overlay
+        if (a.blowoutFlash > 0) {
+          ctx.fillStyle = `rgba(255, 110, 90, ${a.blowoutFlash * 0.65})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, a.radius + 8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Label & PSI readout beneath chamber
+        ctx.font = 'bold 11px "Cascadia Code", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = over ? '#ff7c7c' : inSafe ? '#3de0b6' : '#e7b863';
+        ctx.fillText(`${Math.round(a.pressure)} PSI`, 0, a.radius + 25);
+        ctx.fillStyle = 'rgba(244, 239, 227, 0.8)';
+        ctx.font = 'bold 10px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(a.label, 0, a.radius + 39);
+
+        ctx.restore();
+      }
     }
 
-    _drawValves(_ctx, _engine, _input) {
-      // Implemented in Phase 18
+    _drawValves(ctx, engine, _input) {
+      for (const v of engine.valves) {
+        const displayMode = v.getDisplayMode();
+        const col =
+          v.kind === 'manifold'
+            ? '#e7b863'
+            : C.VALVE_COLORS[v.mode] || '#9aaab6';
+
+        ctx.save();
+        ctx.translate(v.x, v.y);
+
+        // Hover / near interaction ring
+        if (v.hoverGlow > 0.04) {
+          ctx.strokeStyle = `rgba(255, 232, 168, ${v.hoverGlow * 0.85})`;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, v.radius + 8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Cycle flash ring
+        if (v.cycleFlash > 0) {
+          ctx.fillStyle = `rgba(255, 240, 195, ${v.cycleFlash * 0.35})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, v.radius + 10, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Shadow
+        ctx.fillStyle = 'rgba(6, 12, 18, 0.45)';
+        ctx.beginPath();
+        ctx.arc(3, 5, v.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Base flange
+        ctx.fillStyle = '#1f2e3b';
+        ctx.beginPath();
+        ctx.arc(0, 0, v.radius + 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Spinning valve wheel spokes
+        ctx.save();
+        ctx.rotate(v.wheelAngle);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, v.radius - 4, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.lineWidth = 3.5;
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a) * (v.radius - 4), Math.sin(a) * (v.radius - 4));
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Center nut
+        ctx.fillStyle = '#e7b863';
+        ctx.strokeStyle = '#15222c';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Status pill badge underneath
+        ctx.font = 'bold 10px "Cascadia Code", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const pillText = v.kind === 'manifold' ? `ROUTE: ${displayMode}` : displayMode;
+        const pw = Math.max(46, ctx.measureText(pillText).width + 14);
+        ctx.fillStyle = 'rgba(12, 22, 31, 0.9)';
+        U.roundRectPath(ctx, -pw * 0.5, v.radius + 8, pw, 17, 6);
+        ctx.fill();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.fillText(pillText, 0, v.radius + 16.5);
+
+        ctx.fillStyle = 'rgba(244, 239, 227, 0.8)';
+        ctx.font = 'bold 9.5px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(v.label, 0, -v.radius - 9);
+
+        ctx.restore();
+      }
     }
 
-    _drawTrays(_ctx, _engine) {
-      // Implemented in Phase 18
+    _drawTrays(ctx, engine) {
+      for (const t of engine.trays) {
+        const latched = engine.winch.isLatchedTo('tray', t.id);
+        const pulse = 0.5 + 0.5 * Math.sin(t.pulse);
+        ctx.save();
+        ctx.translate(t.x, t.y);
+
+        if (t.state === 'sterilized') {
+          ctx.globalAlpha = 0.65;
+        }
+
+        // Glow ring
+        if (t.state === 'loose') {
+          ctx.fillStyle = latched
+            ? 'rgba(255, 226, 156, 0.28)'
+            : `rgba(231, 184, 99, ${0.14 + pulse * 0.1})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, t.radius + 8, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (t.state === 'docked') {
+          ctx.fillStyle = 'rgba(61, 224, 182, 0.22)';
+          ctx.beginPath();
+          ctx.arc(0, 0, t.radius + 9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Sealed metallic canister tray body
+        ctx.fillStyle = 'rgba(6, 12, 18, 0.45)';
+        ctx.beginPath();
+        ctx.arc(2, 4, t.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        const bodyColor =
+          t.state === 'sterilized' ? '#205c4d' : t.state === 'docked' ? '#2b5061' : '#586975';
+        const rimColor =
+          t.state === 'sterilized' ? '#3de0b6' : latched ? '#fff0bd' : '#e7b863';
+
+        ctx.fillStyle = bodyColor;
+        U.roundRectPath(ctx, -16, -15, 32, 30, 8);
+        ctx.fill();
+        ctx.strokeStyle = rimColor;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+
+        // Glass viewport slit across tray lid
+        ctx.fillStyle =
+          t.state === 'sterilized' ? '#3de0b6' : t.state === 'docked' ? '#95ffdf' : '#ffcf70';
+        U.roundRectPath(ctx, -9, -5, 18, 10, 4);
+        ctx.fill();
+
+        // Sterilization circular progress meter when docked
+        if (t.state === 'docked' && t.sterilizeProgress > 0) {
+          ctx.strokeStyle = '#3de0b6';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(
+            0,
+            0,
+            t.radius + 7,
+            -Math.PI * 0.5,
+            -Math.PI * 0.5 + t.sterilizeProgress * Math.PI * 2
+          );
+          ctx.stroke();
+        }
+
+        // Tray label
+        ctx.fillStyle = '#f4efe3';
+        ctx.font = 'bold 9.5px "Cascadia Code", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(t.state === 'sterilized' ? 'CLEAN' : t.label, 0, -t.radius - 7);
+
+        ctx.restore();
+      }
     }
 
-    _drawWinchCable(_ctx, _engine, _input) {
-      // Implemented in Phase 18
+    _drawWinchCable(ctx, engine, _input) {
+      const winch = engine.winch;
+
+      // Render lingering snapped cable fragments
+      for (const m of winch.lastSnapPoints) {
+        const fade = Math.max(0, 1 - m.life / m.duration);
+        ctx.save();
+        ctx.globalAlpha = fade * 0.55;
+        ctx.strokeStyle = '#ff7b54';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 7]);
+        ctx.beginPath();
+        ctx.moveTo(m.x1, m.y1);
+        ctx.lineTo(m.midX - Math.cos(m.angle) * 14, m.midY - Math.sin(m.angle) * 14);
+        ctx.moveTo(m.midX + Math.cos(m.angle) * 14, m.midY + Math.sin(m.angle) * 14);
+        ctx.lineTo(m.x2, m.y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Small red X snap marker
+        ctx.translate(m.midX, m.midY);
+        ctx.strokeStyle = '#ff5252';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-6, -6);
+        ctx.lineTo(6, 6);
+        ctx.moveTo(6, -6);
+        ctx.lineTo(-6, 6);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (!winch.isActive()) return;
+
+      const px = engine.player.x;
+      const py = engine.player.y;
+      const tx = winch.tipX;
+      const ty = winch.tipY;
+      const tension = winch.tension;
+
+      ctx.save();
+      const dx = tx - px;
+      const dy = ty - py;
+      const d = Math.hypot(dx, dy) || 1;
+      const perpX = -dy / d;
+      const perpY = dx / d;
+
+      // Vibrate cable rapidly as tension rises toward snap point
+      const segs = 12;
+      const amp = tension > 0.25 ? (tension - 0.25) * 10 : 0;
+
+      ctx.strokeStyle =
+        tension > 0.72 ? '#ff5252' : tension > 0.45 ? '#ffbe4d' : '#d8b473';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      for (let i = 1; i < segs; i++) {
+        const frac = i / segs;
+        const env = Math.sin(frac * Math.PI);
+        const offset = Math.sin(winch.vibePhase + i * 1.4) * amp * env;
+        ctx.lineTo(px + dx * frac + perpX * offset, py + dy * frac + perpY * offset);
+      }
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+
+      // Harpoon barbed head
+      const angle = Math.atan2(dy, dx);
+      ctx.translate(tx, ty);
+      ctx.rotate(angle);
+      ctx.fillStyle = tension > 0.72 ? '#ff8b73' : '#f4efe3';
+      ctx.beginPath();
+      ctx.moveTo(9, 0);
+      ctx.lineTo(-7, -6);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-7, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
 
-    _drawPlayer(_ctx, _engine, _input) {
-      // Implemented in Phase 18
+    _drawPlayer(ctx, engine, _input) {
+      const p = engine.player;
+      const blink = p.invulnTimer > 0 && Math.floor(p.invulnTimer * 14) % 2 === 0;
+      const bob = Math.sin(p.walkCycle) * 2.2;
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      if (blink) ctx.globalAlpha = 0.52;
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(5, 10, 16, 0.46)';
+      ctx.beginPath();
+      ctx.ellipse(0, 13, 16, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Action pulse halo (valve cycle / fire)
+      if (p.actionPulse > 0) {
+        ctx.strokeStyle = `rgba(255, 224, 150, ${p.actionPulse * 2.4})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius + (1 - p.actionPulse * 4) * 10, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Backpack steam tank
+      ctx.save();
+      ctx.rotate(p.aimAngle);
+      ctx.fillStyle = '#c57242';
+      U.roundRectPath(ctx, -19, -9, 10, 18, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#e7b863';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Coat / shoulder rig
+      ctx.fillStyle = p.hurtFlash > 0 ? '#ff6464' : '#2a6f82';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 15, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#142935';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Brass harpoon launcher nozzle pointing at aim angle
+      ctx.fillStyle = '#6f8594';
+      U.roundRectPath(ctx, 8, -4.5, 18, 9, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#e7b863';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+
+      // Brass dock-diver helmet with teal visor
+      ctx.translate(0, bob * 0.45);
+      ctx.fillStyle = '#d8a552';
+      ctx.beginPath();
+      ctx.arc(0, -1, 11.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#5c3f18';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const vx = Math.cos(p.aimAngle) * 3.5;
+      const vy = Math.sin(p.aimAngle) * 3.5 - 1;
+      ctx.fillStyle = '#8ef5e2';
+      ctx.beginPath();
+      ctx.arc(vx, vy, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.beginPath();
+      ctx.arc(vx - 1.5, vy - 1.6, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
     }
 
     _drawShadowTrail(_ctx, _engine) {
